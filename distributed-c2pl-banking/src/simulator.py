@@ -27,7 +27,7 @@ OUTPUT_DIR = PROJECT_ROOT / "output"
 RESULTS_FILE = OUTPUT_DIR / "results.csv"
 LOG_FILE = OUTPUT_DIR / "simulation.log"
 
-CONCURRENCY_LEVELS = [10, 50, 100]
+CONCURRENCY_LEVELS = [10, 50, 100]      # 3 mức đồng thời để benchmark
 RANDOM_SEED = 21
 BRANCHES = [f"B{index:02d}" for index in range(1, 11)]
 
@@ -61,8 +61,8 @@ def ensure_storage() -> None:
 
 def pick_account(all_accounts: list[str], hot_accounts: list[str], hot_probability: float = 0.78) -> str:
     if random.random() < hot_probability:
-        return random.choice(hot_accounts)
-    return random.choice(all_accounts)
+        return random.choice(hot_accounts)      # 78% chọn từ 25 hot accounts
+    return random.choice(all_accounts)      # 22% chọn từ toàn bộ 1,000
 
 
 def create_operation(all_accounts: list[str], hot_accounts: list[str]) -> dict[str, Any]:
@@ -121,15 +121,17 @@ def run_one_transaction(
 def start_glm_server(logger: EventLogger) -> tuple[GlobalLockManagerClient, subprocess.Popen[bytes] | None]:
     client = GlobalLockManagerClient(DEFAULT_GLM_URL)
     try:
-        health = client.health()
+        health = client.health()        # Kiểm tra server đã chạy chưa
         logger(f"GLM_SERVER already_running pid={health.get('pid')} url={DEFAULT_GLM_URL}")
-        return client, None
+        return client, None     # Nếu đã chạy → dùng server đó
     except ConnectionError:
-        pass
+        pass        # Chưa chạy → start server mới
 
     env = os.environ.copy()
     env["GLM_LOG_FILE"] = str(LOG_FILE)
     env["GLM_ECHO"] = "0"
+
+    # Start GLM server như subprocess riêng biệt
     process = subprocess.Popen(
         [sys.executable, str(PROJECT_ROOT / "src" / "glm_server.py")],
         cwd=PROJECT_ROOT,
@@ -137,16 +139,17 @@ def start_glm_server(logger: EventLogger) -> tuple[GlobalLockManagerClient, subp
         stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
     )
+    # Đợi server sẵn sàng (polling /health endpoint)
     deadline = time.perf_counter() + 5.0
     while time.perf_counter() < deadline:
         if process.poll() is not None:
             raise RuntimeError(f"GLM server exited early with code {process.returncode}")
         try:
-            health = client.health()
+            health = client.health()        # Thử kết nối
             logger(f"GLM_SERVER started pid={health.get('pid')} url={DEFAULT_GLM_URL}")
-            return client, process
+            return client, process      # Server sẵn sàng!
         except ConnectionError:
-            time.sleep(0.05)
+            time.sleep(0.05)        # Chờ 50ms rồi thử lại
     process.terminate()
     raise TimeoutError("Timed out waiting for GLM server /health")
 
@@ -165,15 +168,18 @@ def stop_glm_server(process: subprocess.Popen[bytes] | None, logger: EventLogger
 
 
 def run_scenario(concurrency: int, logger: EventLogger, lock_manager: GlobalLockManagerClient, work_delay: float = 0.0) -> dict[str, Any]:
+    # Bước 1: Reset database (phân mảnh lại từ CSV)
     fragment_accounts(DATA_FILE, SITES_DIR)
     database = DistributedBankDatabase(DATA_FILE, SITES_DIR, logger=logger)
     all_accounts = database.account_ids()
     hot_accounts = all_accounts[:25]
     initial_total_balance = database.total_balance()
 
+    # Bước 2: Tạo N operations ngẫu nhiên
     operations = [create_operation(all_accounts, hot_accounts) for _ in range(concurrency)]
     origins = [random.choice(BRANCHES) for _ in range(concurrency)]
-    start_event = threading.Event()
+    # Bước 3: Chạy N transaction ĐỒNG THỜI bằng ThreadPoolExecutor
+    start_event = threading.Event()     # ← Đảm bảo tất cả thread start CÙNG LÚC
     results: list[TransactionResult] = []
 
     logger(f"===== START SCENARIO concurrency={concurrency} =====")
@@ -194,7 +200,7 @@ def run_scenario(concurrency: int, logger: EventLogger, lock_manager: GlobalLock
             )
             for index, operation in enumerate(operations, start=1)
         ]
-        start_event.set()
+        start_event.set()       # ← Signal cho tất cả thread bắt đầu CÙNG LÚC
         for future in as_completed(futures):
             results.append(future.result())
 
@@ -204,8 +210,10 @@ def run_scenario(concurrency: int, logger: EventLogger, lock_manager: GlobalLock
     wait_times = [result.wait_time for result in results]
     average_wait_time = sum(wait_times) / len(wait_times) if wait_times else 0.0
     max_wait_time = max(wait_times) if wait_times else 0.0
+    #  Bước 4: Tính metrics
     throughput = success_count / total_execution_time if total_execution_time > 0 else 0.0
     final_total_balance = database.total_balance()
+    # ↑ So sánh balance trước/sau → kiểm chứng tính nhất quán
     cross_site = sum(1 for result in results if result.cross_site)
     abort_rate = failed_count / concurrency if concurrency else 0.0
 

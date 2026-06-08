@@ -30,8 +30,8 @@ class DistributedBankDatabase:
         accounts_csv: Path = ACCOUNTS_FILE,
         sites_dir: Path = SITES_DIR,
         logger: Optional[Callable[[str], None]] = None,
-        local_latency: tuple[float, float] = (0.001, 0.004),
-        remote_latency: tuple[float, float] = (0.006, 0.015),
+        local_latency: tuple[float, float] = (0.001, 0.004),    # 1-4ms cho truy cập local
+        remote_latency: tuple[float, float] = (0.006, 0.015),       # 6-15ms cho truy cập remote
     ):
         self.accounts_csv = accounts_csv
         self.sites_dir = sites_dir
@@ -39,8 +39,13 @@ class DistributedBankDatabase:
         self.local_latency = local_latency
         self.remote_latency = remote_latency
         self.account_to_branch = self._load_metadata()
+        # ↑ Dict: {"A0001": "B03", "A0002": "B07", ...}
+        # Đọc từ CSV để biết account nào ở branch nào
         self.site_status = self._load_site_status()
+        # ↑ Trạng thái UP/DOWN của mỗi site
         self._site_locks = {branch_id: threading.RLock() for branch_id in self.site_status}
+        # ↑ Mỗi site có 1 RLock riêng → nhiều site có thể truy cập đồng thời
+        #   Nhưng CÙNG 1 site chỉ 1 thread truy cập SQLite tại 1 thời điểm
 
     def _load_metadata(self) -> dict[str, str]:
         if not self.accounts_csv.exists():
@@ -66,11 +71,12 @@ class DistributedBankDatabase:
             raise KeyError(f"Unknown account_id: {account_id}") from exc
 
     def read_balance(self, account_id: str, transaction_id: str = "SYS", origin_branch: str = "") -> int:
-        branch_id = self.get_account_site(account_id)
-        self._access_delay(branch_id, origin_branch)
-        self._ensure_site_up(branch_id)
+        branch_id = self.get_account_site(account_id)       # Tra cứu account ở site nào
+        self._access_delay(branch_id, origin_branch)        # Mô phỏng latency
+        self._ensure_site_up(branch_id)     # Kiểm tra site có hoạt động
         self._log(f"{transaction_id} ACCESS SITE {branch_id} account={account_id} operation=READ")
 
+        # Truy cập đúng SQLite file của branch
         with self._site_locks[branch_id], self._connect(branch_id) as connection:
             row = connection.execute(
                 "SELECT balance FROM accounts WHERE account_id = ?",
@@ -172,13 +178,14 @@ class DistributedBankDatabase:
         return path
 
     def _connect(self, branch_id: str) -> sqlite3.Connection:
-        connection = sqlite3.connect(self._db_path(branch_id))
+        connection = sqlite3.connect(self._db_path(branch_id))      # B01.db, B02.db, ...
         connection.execute("PRAGMA journal_mode=OFF")
         return connection
 
     def _ensure_site_up(self, branch_id: str) -> None:
         if not self.is_site_up(branch_id):
             raise SiteUnavailableError(f"SITE_DOWN {branch_id}")
+            # ↑ Transaction sẽ catch exception này → ABORT → release all locks
 
     def _access_delay(self, site_branch: str, origin_branch: str) -> None:
         latency = self.local_latency if origin_branch == site_branch else self.remote_latency

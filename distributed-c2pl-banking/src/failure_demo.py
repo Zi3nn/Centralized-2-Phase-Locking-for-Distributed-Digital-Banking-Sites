@@ -103,7 +103,7 @@ def scenario_site_failure(logger: EventLogger, lock_manager: GlobalLockManagerCl
     logger("===== FAILURE SCENARIO 1: SITE FAILURE =====")
     database = DistributedBankDatabase(DATA_FILE, SITES_DIR, logger=logger)
     account = first_account_in_branch(database, "B03")
-    database.set_site_status("B03", False)
+    database.set_site_status("B03", False)      # ← Đánh dấu site B03 DOWN
 
     tx = BankingTransaction(
         "FAIL-SITE-001",
@@ -115,24 +115,32 @@ def scenario_site_failure(logger: EventLogger, lock_manager: GlobalLockManagerCl
         lock_timeout=1.0,
     )
     tx.run()
-    database.set_site_status("B03", True)
+    # Luồng xử lý:
+    # 1. TX xin WRITE lock từ GLM → GRANTED (GLM không biết site down)
+    # 2. TX thực hiện update → gọi database.update_balance()
+    # 3. database._ensure_site_up("B03") → raise SiteUnavailableError
+    # 4. TX catch exception → ABORT
+    # 5. finally block → release_all() → nhả hết lock
+    database.set_site_status("B03", True)       # ← Khôi phục site
 
 
 def scenario_lock_timeout(logger: EventLogger, lock_manager: GlobalLockManagerClient) -> None:
     logger("===== FAILURE SCENARIO 2: LOCK TIMEOUT =====")
     database = DistributedBankDatabase(DATA_FILE, SITES_DIR, logger=logger)
-    hot_account = database.account_ids()[0]
+    hot_account = database.account_ids()[0]     # Account "nóng"
 
     def holder() -> None:
+        # Thread 1: Giữ WRITE lock trong 1.2 giây
         lock_manager.acquire("FAIL-HOLDER-001", hot_account, WRITE, timeout=1.0)
         try:
             logger(f"FAIL-HOLDER-001 HOLDING WRITE {hot_account} for 1.2s")
-            time.sleep(1.2)
+            time.sleep(1.2)     # Giữ lock lâu
         finally:
             lock_manager.release("FAIL-HOLDER-001", hot_account)
 
     def waiter() -> None:
-        time.sleep(0.05)
+        time.sleep(0.05)        # Đợi holder lấy lock trước
+        # Thread 2: Xin WRITE lock với timeout chỉ 0.2 giây
         tx = BankingTransaction(
             "FAIL-TIMEOUT-002",
             "B02",
@@ -140,9 +148,10 @@ def scenario_lock_timeout(logger: EventLogger, lock_manager: GlobalLockManagerCl
             database,
             lock_manager,
             logger=logger,
-            lock_timeout=0.2,
+            lock_timeout=0.2,   # ← Chỉ chờ 0.2s, nhưng holder giữ 1.2s
         )
         tx.run()
+        # → 0.2s < 1.2s → TIMEOUT → LockTimeoutError → ABORT
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(holder), executor.submit(waiter)]

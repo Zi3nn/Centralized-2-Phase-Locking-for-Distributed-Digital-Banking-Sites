@@ -11,7 +11,7 @@ DATA_DIR = PROJECT_ROOT / "data"
 ACCOUNTS_FILE = DATA_DIR / "accounts.csv"
 SITES_DIR = DATA_DIR / "sites"
 
-
+# Schema mỗi site database
 SCHEMA = """
 CREATE TABLE accounts (
     account_id TEXT PRIMARY KEY,
@@ -22,6 +22,7 @@ CREATE TABLE accounts (
 
 
 def fragment_accounts(csv_path: Path = ACCOUNTS_FILE, sites_dir: Path = SITES_DIR) -> dict[str, int]:
+    # Bước 1: Đọc CSV và nhóm theo BranchID
     if not csv_path.exists():
         raise FileNotFoundError(f"Cannot find {csv_path}. Run: python src/generate_dataset.py")
 
@@ -34,13 +35,14 @@ def fragment_accounts(csv_path: Path = ACCOUNTS_FILE, sites_dir: Path = SITES_DI
             branch_id = row["BranchID"]
             fragments[branch_id].append((row["AccountID"], int(row["Balance"]), branch_id))
 
+    # Bước 2: Mỗi BranchID → 1 SQLite file riêng biệt
     for branch_id, rows in sorted(fragments.items()):
-        db_path = sites_dir / f"{branch_id}.db"
+        db_path = sites_dir / f"{branch_id}.db"     # B01.db, B02.db, ...
         with sqlite3.connect(db_path) as connection:
-            connection.execute("PRAGMA journal_mode=OFF")
+            connection.execute("PRAGMA journal_mode=OFF")       # Tắt journaling → nhanh hơn
             connection.execute("DROP TABLE IF EXISTS accounts")
-            connection.executescript(SCHEMA)
-            connection.executemany(
+            connection.executescript(SCHEMA)        # Tạo bảng mới
+            connection.executemany(     # Insert tất cả accounts của branch
                 "INSERT INTO accounts(account_id, balance, branch_id) VALUES (?, ?, ?)",
                 rows,
             )

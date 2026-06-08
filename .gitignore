@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
+next-env.d.ts
+
+# Runtime/cache files
+*.log
+*_docx_text.txt
+distributed-c2pl-banking/output/matplotlib_cache/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db

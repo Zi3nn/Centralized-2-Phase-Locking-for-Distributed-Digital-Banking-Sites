@@ -56,14 +56,19 @@ class BankingTransaction:
     def run(self) -> TransactionResult:
         start_time = time.perf_counter()
         total_wait_time = 0.0
-        held_locks: list[tuple[str, str]] = []
+        held_locks: list[tuple[str, str]] = []      # ← Danh sách lock đang giữ
         operation_type = self.operation["type"]
         cross_site = self._is_cross_site()
 
         self._log(f"{self.transaction_id} BEGIN FROM_BRANCH {self.origin_branch} {self._operation_text()}")
 
         try:
+            # ═══════════════════════════════════════════════════
+            # PHA 1: GROWING PHASE - Xin tất cả lock cần thiết
+            # ═══════════════════════════════════════════════════
             for account_id, lock_type in self._lock_plan():
+                #  ↑ _lock_plan() trả về danh sách (account, lock_type)
+                #    ĐÃ SẮP XẾP theo account_id → ngăn deadlock
                 site = self.database.get_account_site(account_id)
                 self._log(f"{self.transaction_id} FROM_BRANCH {self.origin_branch} REQUEST {lock_type} {account_id} SITE {site}")
                 wait_time = self.lock_manager.acquire(
@@ -74,15 +79,23 @@ class BankingTransaction:
                 )
                 total_wait_time += wait_time
                 held_locks.append((account_id, lock_type))
+                # ↑ Ghi nhận lock đã lấy → để release sau
 
-            time.sleep(random.uniform(self.min_work_delay, self.max_work_delay))
-            self._execute_operation()
+            # ═══════════════════════════════════════════════════
+            # PHA 2: EXECUTE PHASE - Thực hiện đọc/ghi dữ liệu
+            # ═══════════════════════════════════════════════════
+            time.sleep(random.uniform(self.min_work_delay, self.max_work_delay))    # Simulate processing time
+            self._execute_operation()       # ← Đọc/ghi SQLite sites
 
             run_time = time.perf_counter() - start_time
             self._log(f"{self.transaction_id} COMMIT wait_total={total_wait_time:.4f}s run_time={run_time:.4f}s")
+            # ═══════════════════════════════════════════════════
+            # COMMIT - Transaction thành công
+            # ═══════════════════════════════════════════════════
             return TransactionResult(self.transaction_id, operation_type, self.origin_branch, True, total_wait_time, run_time, cross_site)
 
         except (LockTimeoutError, SiteUnavailableError, ValueError, KeyError, FileNotFoundError) as exc:
+            # ABORT - Transaction thất bại
             run_time = time.perf_counter() - start_time
             self._log(f"{self.transaction_id} ABORT wait_total={total_wait_time:.4f}s run_time={run_time:.4f}s reason={exc}")
             return TransactionResult(
@@ -97,25 +110,35 @@ class BankingTransaction:
             )
 
         finally:
+            # ═══════════════════════════════════════════════════
+            # PHA 3: SHRINKING PHASE - Release TẤT CẢ lock
+            # ═══════════════════════════════════════════════════
             self.lock_manager.release_all(self.transaction_id, held_locks)
+            # ↑ STRICT 2PL: chỉ release lock SAU KHI commit/abort
+            #   finally block đảm bảo LUÔN release dù thành công hay thất bại
 
+    # Ngăn deadlock
     def _lock_plan(self) -> list[tuple[str, str]]:
         required: dict[str, str] = {}
         if self.operation["type"] == "transfer":
-            required[self.operation["from_account"]] = WRITE
-            required[self.operation["to_account"]] = WRITE
+            required[self.operation["from_account"]] = WRITE        # Account nguồn: WRITE
+            required[self.operation["to_account"]] = WRITE      # Account đích: WRITE
         elif self.operation["type"] == "update":
-            required[self.operation["account_id"]] = WRITE
+            required[self.operation["account_id"]] = WRITE      # Account cần update: WRITE
             check_account = self.operation.get("check_account")
             if check_account and check_account not in required:
-                required[check_account] = READ
+                required[check_account] = READ      # Account kiểm tra: READ
         else:
             raise ValueError(f"Unknown operation type: {self.operation['type']}")
         return sorted(required.items(), key=lambda item: item[0])
+        #            ^^^^^^
+        #  SẮP XẾP THEO account_id → LOCK ORDERING → NGĂN DEADLOCK
 
     def _execute_operation(self) -> None:
         if self.operation["type"] == "transfer":
+            # Transfer: trừ tiền account nguồn, cộng tiền account đích
             self.database.transfer(
+                # ↑ Có thể truy cập 2 SITE KHÁC NHAU (cross-site transaction)
                 self.operation["from_account"],
                 self.operation["to_account"],
                 self.operation["amount"],
@@ -127,8 +150,8 @@ class BankingTransaction:
         if self.operation["type"] == "update":
             check_account = self.operation.get("check_account")
             if check_account:
-                self.database.read_balance(check_account, self.transaction_id, self.origin_branch)
-            self.database.update_balance(
+                self.database.read_balance(check_account, self.transaction_id, self.origin_branch)  # Đọc số dư để kiểm tra (nếu có)
+            self.database.update_balance(   # Cập nhật balance (WRITE lock)
                 self.operation["account_id"],
                 self.operation["delta"],
                 self.transaction_id,

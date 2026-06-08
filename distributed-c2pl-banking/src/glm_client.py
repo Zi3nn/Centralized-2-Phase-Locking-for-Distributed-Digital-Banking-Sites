@@ -27,6 +27,8 @@ class GlobalLockManagerClient:
             "timeout": timeout,
         }
         response = self._post("/acquire", payload, request_timeout=timeout + 5.0)
+        #  ↑ request_timeout = timeout + 5.0 để cho HTTP request có thêm thời gian
+        #    ngoài thời gian chờ lock (server cần thời gian xử lý + trả response)
         return float(response["wait_time"])
 
     def release(self, transaction_id: str, account_id: str) -> None:
@@ -51,6 +53,7 @@ class GlobalLockManagerClient:
             raise ConnectionError(f"GLM server is not reachable at {self.base_url}") from exc
 
     def _post(self, path: str, payload: dict[str, Any], request_timeout: float = 5.0) -> dict[str, Any]:
+        # ... gửi HTTP POST request ...
         data = json.dumps(payload).encode("utf-8")
         request = Request(
             f"{self.base_url}{path}",
@@ -66,6 +69,8 @@ class GlobalLockManagerClient:
             message = str(error_payload.get("error", exc))
             if exc.code == 408 or error_payload.get("error_type") == "LockTimeoutError":
                 raise LockTimeoutError(message) from exc
+                # ↑ Chuyển HTTP error thành LockTimeoutError
+                #   → Transaction code xử lý giống như gọi trực tiếp GLM
             raise RuntimeError(f"GLM request failed: HTTP {exc.code}: {message}") from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise ConnectionError(f"Cannot reach GLM server at {self.base_url}") from exc

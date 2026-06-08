@@ -10,7 +10,7 @@ ACCOUNTS_FILE = DATA_DIR / "accounts.csv"
 
 def generate_accounts(total_accounts: int = 1000, total_branches: int = 10, seed: int = 21) -> None:
     """Tao dataset Accounts va luu vao file CSV."""
-    random.seed(seed)
+    random.seed(seed) # Seed cố định → chạy lại ra CÙNG dataset → reproducible
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     with ACCOUNTS_FILE.open("w", newline="", encoding="utf-8") as file:
@@ -18,9 +18,9 @@ def generate_accounts(total_accounts: int = 1000, total_branches: int = 10, seed
         writer.writeheader()
 
         for index in range(1, total_accounts + 1):
-            account_id = f"A{index:04d}"
-            balance = random.randint(1_000_000, 100_000_000)
-            branch_id = f"B{random.randint(1, total_branches):02d}"
+            account_id = f"A{index:04d}"    # A0001, A0002, ..., A1000
+            balance = random.randint(1_000_000, 100_000_000)    # 1tr - 100tr VND
+            branch_id = f"B{random.randint(1, total_branches):02d}"     # B01 - B10 (random)
 
             writer.writerow(
                 {

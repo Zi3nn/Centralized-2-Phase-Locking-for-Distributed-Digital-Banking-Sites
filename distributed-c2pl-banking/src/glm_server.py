@@ -58,6 +58,8 @@ class GLMRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(404, {"error": "not found"})
         except LockTimeoutError as exc:
             self._send_json(408, {"error_type": "LockTimeoutError", "error": str(exc)})
+            #  ↑ HTTP 408 = Request Timeout
+            #  Client nhận 408 → biết lock timeout → transaction ABORT
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             self._send_json(400, {"error": str(exc)})
         except Exception as exc:
@@ -106,11 +108,14 @@ class GLMRequestHandler(BaseHTTPRequestHandler):
 
 
 class GLMHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
+    daemon_threads = True       # Thread tự dọn dẹp khi server tắt
 
     def __init__(self, server_address: tuple[str, int], logger: EventLogger):
         super().__init__(server_address, GLMRequestHandler)
         self.glm = GlobalLockManager(logger=logger)
+        # ↑ Mỗi server có DUY NHẤT 1 instance GlobalLockManager
+        #   → Tất cả transaction dù ở branch nào đều dùng chung GLM này
+        #   → Đây là "Centralized" Lock Manager
 
 
 def main() -> None:
