@@ -1,36 +1,69 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+﻿# Banking Dashboard
 
-## Getting Started
+Dashboard Next.js cho project **Distributed C2PL Banking Simulation**. Dashboard đọc benchmark output từ backend Python và có API gọi simulator để chạy scenario trực tiếp từ giao diện.
 
-First, run the development server:
+## Chức Năng
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+- System overview cho C2PL banking simulation.
+- KPI cards cho throughput, wait time, total transactions và abort rate.
+- Charts cho throughput và wait time.
+- Network topology của GLM và 10 branch database sites.
+- Control panel để chạy simulation/custom transaction.
+- Live log stream từ `distributed-c2pl-banking/output/simulation.log` và `failure_demo.log`.
+
+## Cài Đặt
+
+Từ thư mục dashboard:
+
+```powershell
+cd banking-dashboard
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Chạy Development Server
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```powershell
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Mở:
 
-## Learn More
+```text
+http://localhost:3000
+```
 
-To learn more about Next.js, take a look at the following resources:
+## Build Và Lint
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```powershell
+npm run build
+npm run lint
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Kết Nối Backend
 
-## Deploy on Vercel
+Dashboard giả định cấu trúc repository như sau:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```text
+finalProject/
+|-- banking-dashboard/
+`-- distributed-c2pl-banking/
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+API routes sẽ đọc hoặc chạy file trong `../distributed-c2pl-banking`. Khi bấm chạy simulation trên UI, dashboard gọi:
+
+```text
+python ../distributed-c2pl-banking/src/simulator.py
+```
+
+Nếu có virtual environment tại `../venv/Scripts/python.exe`, dashboard sẽ ưu tiên dùng Python trong venv đó.
+
+Trước khi dùng dashboard, nên chạy backend ít nhất một lần:
+
+```powershell
+cd ..\distributed-c2pl-banking
+python -m pip install -r requirements.txt
+python src/generate_dataset.py
+python src/fragment_dataset.py
+python src/simulator.py
+```
+
