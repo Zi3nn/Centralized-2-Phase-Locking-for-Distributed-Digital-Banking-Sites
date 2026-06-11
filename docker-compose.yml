@@ -1,0 +1,16 @@
+services:
+  backend:
+    build: ./distributed-c2pl-banking
+    container_name: banking-backend
+    ports:
+      - "8765:8765"
+    restart: always
+
+  frontend:
+    build: ./banking-dashboard
+    container_name: banking-dashboard
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: always
